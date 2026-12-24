@@ -252,6 +252,10 @@
   .arc .del { color: var(--dim); font-size: 16px; padding: 2px 6px; }
   .lvlpick { margin-top: 14px; font-size: 13px; color: var(--dim); }
   .lvlpick .seg { margin-top: 6px; }
+  .models { padding-top: 0; }
+  .models[hidden] { display: none; }
+  .models .course { font-size: 12.5px; padding: 5px 11px; }
+  .models .mlabel { align-self: center; font-size: 12px; color: var(--dim); flex: none; }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 </head>
@@ -270,6 +274,7 @@
   </button>
 </header>
 <nav class="courses" id="courses" aria-label="Kurs seç"></nav>
+<nav class="courses models" id="models" aria-label="Model seç" hidden></nav>
 
 <main id="chat"><div id="inner"></div></main>
 
@@ -588,6 +593,9 @@ function render() {
   inner.innerHTML = h;
   chat.scrollTop = chat.scrollHeight;
 
+  const ms = st.models;
+  $("models").hidden = !ms.length;
+  $("models").innerHTML = ms.length ? '<span class="mlabel">🧠 Model:</span>' + ms.map(m => `<button class="course${(st.model || "") === m ? " on" : ""}" data-model="${esc(m)}">${esc(AXIS.modelLabel(m))}</button>`).join("") : "";
   $("courses").innerHTML = AXIS.COURSES.map(c => `<button class="course${c === AXIS.AI_MODE ? " ai" : ""}${c === course ? " on" : ""}" data-course="${esc(c)}">${c === AXIS.AI_MODE ? "✨ " : ""}${esc(c)}</button>`).join("");
   const n = st.facts.length + st.notes.length;
   $("memCount").hidden = !n; $("memCount").textContent = n;
@@ -748,6 +756,8 @@ document.body.addEventListener("click", async e => {
   if (say) { const t0 = Number(say.dataset.say); if (speakingT === t0) { stopSpeaking(); render(); } else { const it = AXIS.state.log.find(x => x.t === t0); if (it) speak(t0, it.text); } return; }
   const rt = e.target.closest("[data-rate]");
   if (rt) { rate(rt.dataset.t, Number(rt.dataset.rate)); return; }
+  const mo = e.target.closest("[data-model]");
+  if (mo) { if (!AXIS.busy) { AXIS.state.model = mo.dataset.model; render(); } return; }
   const lv = e.target.closest("[data-level]");
   if (lv) { AXIS.state.level = lv.dataset.level; render(); return; }
   const op = e.target.closest("[data-open]");

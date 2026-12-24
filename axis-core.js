@@ -52,7 +52,10 @@
     set name(n) { set("axis_name", String(n || "").trim().slice(0, 40)); memSave(); },
     get level() { return get("axis_level", ""); },                 // "" | baslangic | orta | ileri
     set level(l) { set("axis_level", LEVELS[l] ? l : ""); memSave(); },
-    get archive() { return get("axis_archive", []); },             // eski sohbetler (bu cihazda)
+    get archive() { return get("axis_archive", []); },
+    get models() { const me = get("axis_me", null); return (me && me.models) || []; },   // gizli kodla açılır
+    get model() { const m = get("axis_model", ""); return this.models.includes(m) ? m : ""; },
+    set model(m) { set("axis_model", this.models.includes(m) ? m : ""); },             // eski sohbetler (bu cihazda)
     get token() { return get("axis_token", ""); },
     get me() { return get("axis_me", null); },     // {email, name, plan, label, limit, used, remaining, pro_until}
     get unlimited() { return get("axis_unl_conv", "") === convId(); },
@@ -311,7 +314,7 @@
   async function login(email, password) { saveSession(await call("/api/login", { email, password })); }
   async function logout() {
     try { await call("/api/logout", {}, true); } catch (e) {}
-    S.removeItem("axis_token"); S.removeItem("axis_me");
+    S.removeItem("axis_token"); S.removeItem("axis_me"); S.removeItem("axis_model");
   }
   async function refreshMe() {
     if (!state.token) return null;
@@ -324,7 +327,7 @@
   const payment = (sender, contract) => call("/api/payment", { sender, contract: !!contract }, true);
   async function deleteAccount(confirm) {
     await call("/api/account/delete", { confirm }, true);
-    ["axis_token", "axis_me", "axis_facts", "axis_notes", "axis_log", "axis_name", "axis_unl_conv", "axis_archive", "axis_level", "axis_mem_owner"].forEach(k => S.removeItem(k));
+    ["axis_token", "axis_me", "axis_facts", "axis_notes", "axis_log", "axis_name", "axis_unl_conv", "axis_archive", "axis_level", "axis_mem_owner", "axis_model"].forEach(k => S.removeItem(k));
     history = [];
   }
   async function exportData() {
@@ -334,12 +337,32 @@
     return Object.assign(server, { cihazdaki_veriler: { ad: state.name, seviye: state.level, notlar: state.facts, calisilacaklar: state.notes, sohbet: state.log, eski_sohbetler: state.archive } });
   }
 
+  const MODEL_NAMES = { "haiku-5.5": "Haiku 5.5", "opus-5.5": "Opus 5.5", "opus-5.6": "Opus 5.6" };
+  const modelLabel = m => MODEL_NAMES[m] || m || "varsayılan";
+
   // ---------- Ana döngü ----------
   let busy = false;
   async function send(userText, opts = {}) {
     const base = (opts.base || "").replace(/\/$/, "");
     const onStep = opts.onStep || (() => {});
     if (busy) throw new Error("AXIS hâlâ düşünüyor.");
+    const mcmd = String(userText).trim().match(/^\/model\s+(\S+)\s*$/i);
+    if (mcmd) {                                      // gizli komut: model seçimi (kod sohbete/kayda yazılmaz)
+      busy = true; onStep();
+      const arg = mcmd[1];
+      try {
+        if (state.models.includes(arg.toLowerCase())) { state.model = arg.toLowerCase(); addLog("tool", "🧠 Model: " + modelLabel(state.model)); }
+        else if (/^(kapat|kilitle|off)$/i.test(arg)) { await call("/api/model-lock", {}, true); await refreshMe(); S.removeItem("axis_model"); addLog("tool", "🔒 Model seçimi kapatıldı."); }
+        else {
+          const r = await call("/api/model-unlock", { code: arg }, true);
+          await refreshMe();
+          if (!state.model) state.model = (r.models || []).includes("opus-5.6") ? "opus-5.6" : (r.models || [])[0];
+          addLog("tool", "🧠 Model seçimi açıldı. Üstten modeli değiştirebilirsin. Şu an: " + modelLabel(state.model));
+        }
+      } catch (e) { addLog("err", e.status === 403 ? "Kod geçersiz." : e.message); }
+      finally { busy = false; onStep(); }
+      return "";
+    }
     const cmd = String(userText).trim().match(/^\/(s[ıi]n[ıi]rs[ıi]z|unlimited)\s+(\S+)\s*$/i);
     if (cmd) {                                       // gizli komut: kod sohbete/kayda yazılmaz
       busy = true; onStep();
@@ -367,6 +390,7 @@
         const ai = state.course === AI_MODE;
         const body = { model: "axis", system, messages: history, tools: TOOLS.concat(ai ? [DRAW_TOOL] : [], web || unl ? [WEB_TOOL] : []), max_tokens: unl ? 16000 : 8192 };   // sunucu bunu planın sınırına indirir (1.0: 4096)
         const headers = { "content-type": "application/json", "x-api-key": state.token, "anthropic-version": "2023-06-01", "x-axis-conv": convId() };
+        if (state.model) headers["x-axis-model"] = state.model;
         const r = await fetch((base || API()) + "/v1/messages", { method: "POST", headers, body: JSON.stringify(body) });
         let data = null;
         try { data = await r.json(); } catch (e) {}
@@ -411,5 +435,5 @@
     }
   }
 
-  root.AXIS = { COURSES, AI_MODE, LEVELS, state, feedback, openArchived, deleteArchived, memPull, send, reset, unlock, google, payment, deleteAccount, exportData, forgetExact, noteDone, deviceId, register, login, logout, refreshMe, plans, _systemPrompt: systemPrompt, _historyFromLog: historyFromLog, get busy() { return busy; } };
+  root.AXIS = { COURSES, AI_MODE, LEVELS, modelLabel, state, feedback, openArchived, deleteArchived, memPull, send, reset, unlock, google, payment, deleteAccount, exportData, forgetExact, noteDone, deviceId, register, login, logout, refreshMe, plans, _systemPrompt: systemPrompt, _historyFromLog: historyFromLog, get busy() { return busy; } };
 })(typeof window !== "undefined" ? window : globalThis);
