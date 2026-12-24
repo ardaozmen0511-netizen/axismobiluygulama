@@ -285,6 +285,14 @@
     set("axis_unl_conv", convId());
   }
 
+  async function modelUnlock(code) {
+    const r = await call("/api/model-unlock", { code }, true);
+    await refreshMe();
+    if (!state.model) state.model = (r.models || []).includes("haiku-5.5") ? "haiku-5.5" : (r.models || [])[0];   // pahalı modele kendiliğinden geçme
+    return r;
+  }
+  async function modelLock() { await call("/api/model-lock", {}, true); await refreshMe(); S.removeItem("axis_model"); }
+
   // ---------- Hesap ----------
   async function call(path, body, auth) {
     let r;
@@ -314,7 +322,7 @@
   async function login(email, password) { saveSession(await call("/api/login", { email, password })); }
   async function logout() {
     try { await call("/api/logout", {}, true); } catch (e) {}
-    S.removeItem("axis_token"); S.removeItem("axis_me"); S.removeItem("axis_model");
+    S.removeItem("axis_token"); S.removeItem("axis_me"); S.removeItem("axis_model"); S.removeItem("axis_codes");
   }
   async function refreshMe() {
     if (!state.token) return null;
@@ -327,7 +335,7 @@
   const payment = (sender, contract) => call("/api/payment", { sender, contract: !!contract }, true);
   async function deleteAccount(confirm) {
     await call("/api/account/delete", { confirm }, true);
-    ["axis_token", "axis_me", "axis_facts", "axis_notes", "axis_log", "axis_name", "axis_unl_conv", "axis_archive", "axis_level", "axis_mem_owner", "axis_model"].forEach(k => S.removeItem(k));
+    ["axis_token", "axis_me", "axis_facts", "axis_notes", "axis_log", "axis_name", "axis_unl_conv", "axis_archive", "axis_level", "axis_mem_owner", "axis_model", "axis_codes"].forEach(k => S.removeItem(k));
     history = [];
   }
   async function exportData() {
@@ -398,8 +406,8 @@
         if (rem !== null && me) { me.remaining = Number(rem); me.used = me.limit - me.remaining; set("axis_me", me); }
         if (!r.ok) {
           const er = new Error((data && data.error && data.error.message) || `Sunucu hatası (${r.status}).`);
-          er.code = (data && data.error && data.error.code) || (r.status === 401 ? "login" : "");
-          if (r.status === 401) { S.removeItem("axis_token"); }
+          er.code = (data && data.error && data.error.code) || "";
+          if (r.status === 401 && er.code === "login") { S.removeItem("axis_token"); }
           if (r.status === 400 && webOk && /web_search/i.test(er.message)) { webOk = false; continue; }
           throw er;
         }
@@ -435,5 +443,5 @@
     }
   }
 
-  root.AXIS = { COURSES, AI_MODE, LEVELS, modelLabel, state, feedback, openArchived, deleteArchived, memPull, send, reset, unlock, google, payment, deleteAccount, exportData, forgetExact, noteDone, deviceId, register, login, logout, refreshMe, plans, _systemPrompt: systemPrompt, _historyFromLog: historyFromLog, get busy() { return busy; } };
+  root.AXIS = { COURSES, AI_MODE, LEVELS, modelLabel, state, feedback, openArchived, deleteArchived, memPull, send, reset, unlock, modelUnlock, modelLock, google, payment, deleteAccount, exportData, forgetExact, noteDone, deviceId, register, login, logout, refreshMe, plans, _systemPrompt: systemPrompt, _historyFromLog: historyFromLog, get busy() { return busy; } };
 })(typeof window !== "undefined" ? window : globalThis);

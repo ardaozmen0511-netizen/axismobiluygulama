@@ -315,7 +315,7 @@
     <h3>Çalışılacaklar</h3><div id="notes"></div>
     <button class="wide" id="resetBtn">Sohbeti temizle</button>
   </div>
-  <div class="sfoot"><img src="/logo_alreonx.png" alt="AlreonX"><small>Sohbetlerin bu cihazda saklanır; AXIS'in notları ve seviyen hesabınla eşitlenir. Python kodları cihazında çalışır. AXIS bir yapay zekâdır, hata yapabilir.<br><a href="/gizlilik.html" target="_blank" rel="noopener" style="color:#5f6a90">Gizlilik</a> · <a href="/kosullar.html" target="_blank" rel="noopener" style="color:#5f6a90">Koşullar</a> · <a href="/mesafeli.html" target="_blank" rel="noopener" style="color:#5f6a90">Mesafeli satış</a><br><span style="color:#5f6a90">Sürüm 1.2.8</span></small></div>
+  <div class="sfoot"><img src="/logo_alreonx.png" alt="AlreonX"><small>Sohbetlerin bu cihazda saklanır; AXIS'in notları ve seviyen hesabınla eşitlenir. Python kodları cihazında çalışır. AXIS bir yapay zekâdır, hata yapabilir.<br><a href="/gizlilik.html" target="_blank" rel="noopener" style="color:#5f6a90">Gizlilik</a> · <a href="/kosullar.html" target="_blank" rel="noopener" style="color:#5f6a90">Koşullar</a> · <a href="/mesafeli.html" target="_blank" rel="noopener" style="color:#5f6a90">Mesafeli satış</a><br><span style="color:#5f6a90">Sürüm 1.2.9</span></small></div>
 </section>
 
 <section id="up" aria-label="AXIS 1.2">
@@ -364,6 +364,7 @@
   window.AXIS_API = "https://axis-sunucu.onrender.com";
 </script>
 <script src="/axis-core.js"></script>
+<script src="/terminal.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -691,6 +692,7 @@ async function send(text) {
   const m = (text ?? box.value).trim();
   const files = text == null ? pendingFiles.filter(f => !f.busy) : [];
   if ((!m && !files.length) || AXIS.busy || readingFiles) return;
+  if (text == null && !files.length && window.axisTerminal && axisTerminal(m)) { box.value = ""; grow(); return; }   // "cd ls ..." komutları
   box.value = ""; box.blur();
   if (text == null) { pendingFiles = []; renderFiles(); }
   stopSpeaking();
