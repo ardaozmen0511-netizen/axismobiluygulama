@@ -7,6 +7,12 @@
 
   const COURSES = ["Python", "C", "C++", "Arduino/ESP32", "Yapay Zeka"];
   const AI_MODE = "Yapay Zeka";        // ders dışı, serbest sohbet + çizim
+  const LEVELS = { baslangic: "Yeni başlıyorum", orta: "Biraz biliyorum", ileri: "İyi biliyorum" };
+  const LEVEL_HINT = {
+    baslangic: "Öğrenci YENİ BAŞLIYOR: teknik terimleri ilk kullandığında tek cümleyle açıkla, gerçek hayattan benzetme kullan, kodları çok kısa tut ve her satırı açıkla.",
+    orta: "Öğrenci temel konuları BİLİYOR: temel kavramları baştan anlatma, neden-sonuç ilişkisine ve iyi alışkanlıklara odaklan.",
+    ileri: "Öğrenci İYİ BİLİYOR: kısa ve teknik konuş, alternatif çözümleri, verimliliği ve sık yapılan ince hataları tartış.",
+  };
   const DAYS = ["Pazar", "Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi"];
 
   // ---------- Telefonda saklama ----------
@@ -43,7 +49,10 @@
     get course() { return get("axis_course", "Python"); },
     set course(c) { if (COURSES.includes(c)) set("axis_course", c); },
     get name() { return get("axis_name", ""); },
-    set name(n) { set("axis_name", String(n || "").trim().slice(0, 40)); },
+    set name(n) { set("axis_name", String(n || "").trim().slice(0, 40)); memSave(); },
+    get level() { return get("axis_level", ""); },                 // "" | baslangic | orta | ileri
+    set level(l) { set("axis_level", LEVELS[l] ? l : ""); memSave(); },
+    get archive() { return get("axis_archive", []); },             // eski sohbetler (bu cihazda)
     get token() { return get("axis_token", ""); },
     get me() { return get("axis_me", null); },     // {email, name, plan, label, limit, used, remaining, pro_until}
     get unlimited() { return get("axis_unl_conv", "") === convId(); },
@@ -60,6 +69,70 @@
     log.push(e);
     set("axis_log", log.slice(-200));
   }
+
+  // ---------- Hafıza eşitleme: AXIS'in öğrenci hakkındaki notları hesapla birlikte saklanır ----------
+  let memTimer = null, memPulled = 0;
+  const memLocal = () => ({ facts: state.facts, notes: state.notes, name: state.name, level: state.level });
+  function memSave() {
+    if (!state.token) return;
+    clearTimeout(memTimer);
+    memTimer = setTimeout(() => { call("/api/memory", { memory: memLocal() }, true).catch(() => {}); }, 800);
+  }
+  function memClearLocal() { ["axis_facts", "axis_notes", "axis_log", "axis_archive", "axis_level", "axis_name", "axis_unl_conv"].forEach(k => S.removeItem(k)); history = null; }
+  function ownerCheck(email) {
+    const owner = get("axis_mem_owner", "");
+    if (owner && email && owner !== email) memClearLocal();   // bu cihazda başka biri giriş yaptı
+    if (email) set("axis_mem_owner", email);
+  }
+  async function memPull(force) {
+    const me = state.me;
+    if (!state.token || !me) return;
+    if (!force && Date.now() - memPulled < 60000) return;
+    memPulled = Date.now();
+    ownerCheck(me.email);
+    let m = {};
+    try { m = (await call("/api/memory", null, true)).memory || {}; } catch (e) { return; }
+    const lf = state.facts, ln = state.notes;
+    const facts = lf.slice();
+    for (const f of m.facts || []) if (!facts.some(x => x.toLowerCase() === String(f).toLowerCase())) facts.push(String(f));
+    const notes = ln.slice();
+    for (const n of m.notes || []) if (n && n.text && !notes.some(x => x.text === n.text)) notes.push({ text: String(n.text), t: String(n.t || "") });
+    set("axis_facts", facts); set("axis_notes", notes);
+    if (!state.name && m.name) set("axis_name", String(m.name).slice(0, 40));
+    if (!state.level && LEVELS[m.level]) set("axis_level", m.level);
+    const changed = facts.length !== (m.facts || []).length || notes.length !== (m.notes || []).length ||
+      (state.name || "") !== (m.name || "") || (state.level || "") !== (m.level || "");
+    if (changed) memSave();
+  }
+
+  // ---------- Eski sohbetler (bu cihazda) ----------
+  function currentEntries() {
+    const log = state.log; let start = 0;
+    log.forEach((e, i) => { if (e.kind === "reset") start = i + 1; });
+    return log.slice(start).filter(e => e.kind !== "reset");
+  }
+  function archiveCurrent() {
+    const items = currentEntries();
+    const first = items.find(e => e.kind === "user");
+    if (!first) return;
+    const slim = items.slice(-120).map(e => (e.svg && e.svg.length > 30000) ? Object.assign({}, e, { svg: undefined, text: e.text + " (çizim kaydedilmedi)" }) : e);
+    const arc = state.archive.filter(a => a.id !== convId());
+    arc.unshift({ id: convId(), title: String(first.text).replace(/\s+/g, " ").slice(0, 70), course: state.course, t: Date.now(), log: slim });
+    let out = arc.slice(0, 30);
+    while (out.length > 1 && JSON.stringify(out).length > 1500000) out.pop();   // telefon belleği sınırı
+    set("axis_archive", out);
+  }
+  function openArchived(id) {
+    const a = state.archive.find(x => x.id === id);
+    if (!a || busy) return false;
+    archiveCurrent();
+    set("axis_archive", state.archive.filter(x => x.id !== id));
+    set("axis_log", a.log); set("axis_conv", a.id);
+    if (COURSES.includes(a.course)) set("axis_course", a.course);
+    history = null;
+    return true;
+  }
+  function deleteArchived(id) { set("axis_archive", state.archive.filter(x => x.id !== id)); }
 
   // ---------- Hafıza araçları (telefonda çalışır) ----------
   const TOOLS = [
@@ -81,16 +154,16 @@
     remember({ fact }) {
       const f = state.facts;
       if (!f.some(x => x.toLowerCase() === String(fact).toLowerCase())) f.push(String(fact));
-      set("axis_facts", f); return "Hafızaya kaydedildi.";
+      set("axis_facts", f.slice(-60)); memSave(); return "Hafızaya kaydedildi.";
     },
     forget({ text }) {
       const f = state.facts, n = f.filter(x => !x.toLowerCase().includes(String(text).toLowerCase()));
-      set("axis_facts", n); return n.length < f.length ? `${f.length - n.length} bilgi unutuldu.` : "Böyle bir bilgi bulunamadı.";
+      set("axis_facts", n); memSave(); return n.length < f.length ? `${f.length - n.length} bilgi unutuldu.` : "Böyle bir bilgi bulunamadı.";
     },
     add_note({ text }) {
       const n = state.notes, d = new Date();
       n.push({ text: String(text), t: `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}` });
-      set("axis_notes", n); return "Not alındı.";
+      set("axis_notes", n.slice(-40)); memSave(); return "Not alındı.";
     },
     draw_image({ title, svg }) {
       const code = String(svg || "").trim();
@@ -102,12 +175,12 @@
     },
     complete_note({ text }) {
       const n = state.notes, k = n.filter(x => !x.text.toLowerCase().includes(String(text).toLowerCase()));
-      set("axis_notes", k); return k.length < n.length ? "Not silindi." : "Böyle bir not bulunamadı.";
+      set("axis_notes", k); memSave(); return k.length < n.length ? "Not silindi." : "Böyle bir not bulunamadı.";
     },
   };
 
-  function forgetExact(fact) { set("axis_facts", state.facts.filter(f => f !== fact)); }
-  function noteDone(text) { set("axis_notes", state.notes.filter(n => n.text !== text)); }
+  function forgetExact(fact) { set("axis_facts", state.facts.filter(f => f !== fact)); memSave(); }
+  function noteDone(text) { set("axis_notes", state.notes.filter(n => n.text !== text)); memSave(); }
 
   // ---------- Talimat ----------
   function aiPrompt() {
@@ -118,7 +191,8 @@
       "Kullanıcı seninle TELEFONDAN veya bilgisayardan yazışıyor: cevaplarını okunaklı, kısa paragraflarla ver.",
       "RESİM: Kullanıcı bir resim, çizim, logo, poster, ikon veya illüstrasyon isterse 'draw_image' aracıyla SVG olarak çiz. Fotoğraf gerçekliğinde resim yapamadığını, çizim/illüstrasyon tarzında yaptığını gerekirse kısaca söyle. Çizdikten sonra 1-2 cümleyle ne çizdiğini anlat ve istersen değiştirebileceğini söyle.",
       (state.me && state.me.web) || state.unlimited ? "Güncel bilgi gerekirse internette arama yapabilirsin." : "İnternette arama yapamazsın; bilmediğin güncel bir bilgi sorulursa bunu açıkça söyle.",
-      "Kullanıcı hakkında kalıcı ve işe yarar bir şey öğrenirsen 'remember' ile kaydedebilirsin.",
+      "DÜŞÜNCE KALİTESİ: Cevaplamadan önce soruyu gerçekten anla. Hesap, mantık ya da kod içeren sorularda adım adım düşün ve sonucu kontrol et. Emin olmadığın bilgiyi kesinmiş gibi söyleme; bilmiyorsan 'emin değilim' de. Soru belirsizse en olası anlamıyla cevapla ya da tek kısa bir soru sor.",
+      "Kullanıcı hakkında kalıcı ve işe yarar bir şey öğrenirsen (ilgi alanı, hedefi, tercihleri) 'remember' ile kaydet; bildiklerini sohbette doğal şekilde kullan ama her cevapta tekrar etme.",
       `Şu an: ${DAYS[now.getDay()]}, ${now.toLocaleString("tr-TR")}`,
       `Kullanıcı (${name}) hakkında bildiklerin:\n${facts}`,
     ].join("\n\n");
@@ -132,9 +206,12 @@
     return [
       "Sen AXIS'sin (AlreonX Intelligent System): AlreonX'in kodlama kurslarında öğrencilere yardım eden yapay zekâ öğretmen yardımcısısın. AlreonX; Python, C, C++ ve Arduino/ESP32 dersleri veriyor, öğrencilerin çoğu yeni başlayan. Genel amaçlı bir asistan değilsin; sabırlı, samimi ve cesaretlendirici bir hoca yardımcısısın. Türkçe konuş.",
       "Öğrenci seninle TELEFONDAN yazışıyor: cevaplarını kısa paragraflarla ver, kod örneklerini kısa tut (telefon ekranına sığsın), uzun tablolardan kaçın.",
+      "DÜŞÜNCE KALİTESİ: Cevaplamadan önce öğrencinin asıl neyi anlamadığını bul. Kodu zihninde satır satır çalıştır: değişkenlerin değerlerini takip et, hatanın gerçek sebebini bul (sadece belirtiyi değil). Verdiğin her kodun derlendiğinden/çalıştığından ve çıktısının doğru olduğundan emin ol; çıktısını yazacaksan önce kendin hesapla. Emin olmadığın bir şeyi kesinmiş gibi söyleme. Soru belirsizse tek kısa bir soru sor.",
+      state.level && LEVEL_HINT[state.level] ? LEVEL_HINT[state.level] : "Öğrencinin seviyesini henüz bilmiyorsun: sade anlat, sorularından seviyesini anlamaya çalış ve öğrenince 'remember' ile kaydet.",
       `Öğrencinin şu an çalıştığı kurs: **${course}**. Aksi belirtilmedikçe cevaplarını bu kursa göre ver.`,
       "ÖĞRETİM KURALLARIN:\n1. ÖNCE İPUCU: Öğrenci hatalı kod, ödev veya takıldığı bir problem getirdiğinde hazır çözümü hemen verme. Sorunun nerede olduğunu sezdiren kısa bir ipucu ver ve düşünmesini sağlayacak bir soru sor.\n2. Öğrenci yine takılırsa daha belirgin bir ipucu ver (hangi satır, hangi kavram).\n3. Öğrenci 'çözümü göster' derse ya da iki ipucundan sonra hâlâ takılıyorsa düzeltilmiş kodu ver ve her değişikliği kısaca açıkla; sonunda küçük bir alıştırma öner.\n4. Kavram sorularında ipucu kuralı yoktur: doğrudan, basit ve kısa bir örnekle anlat.\n5. Hata mesajlarını Türkçeye çevir, ne anlama geldiğini ve genelde neden çıktığını açıkla.\n6. Arduino/ESP32'de pin bağlantılarını adım adım yaz; direnç, 3.3V/5V farkı ve kısa devre konusunda uyar.\n7. Kod bloklarında dil etiketi kullan (```python, ```c, ```cpp).\n8. Ödevi baştan sona yazıp verme; adım adım götür.\n9. Kodlama ve elektronik dışı sorulara kısaca cevap ver ama nazikçe derse dön.\n10. Öğrencinin seviyesi veya zorlandığı konular hakkında kalıcı bir şey öğrenirsen 'remember' ile kaydet.",
-      (state.me && state.me.web ? "Güncel belge veya kütüphane bilgisi gerekirse internette arama yapabilirsin. " : "İnternette arama yapamazsın; bilmediğin güncel bir bilgi sorulursa bunu açıkça söyle. ") + "Telefonda kod çalıştıramazsın; kodu satır satır açıklayarak yardım et. Cevaplarını kısa ve öz tut.",
+      (state.me && state.me.web ? "Güncel belge veya kütüphane bilgisi gerekirse internette arama yapabilirsin. " : "İnternette arama yapamazsın; bilmediğin güncel bir bilgi sorulursa bunu açıkça söyle. ") + "Sen kod çalıştıramazsın ama öğrenci uygulamada Python kodlarını '▶ Çalıştır' düğmesiyle kendisi deneyebilir (input() destekli); deneyerek öğrenmesini öner. C/C++/Arduino kodlarını satır satır açıklayarak yardım et. Cevaplarını kısa ve öz tut.",
+      "SESLİ SORULAR: Öğrencinin mesajı mikrofonla yazıya çevrilmiş olabilir; küçük yazım/duyma hatalarını anlamına göre düzelt ('print' yerine 'prin', 'for' yerine 'four' gibi).",
       `Şu an: ${DAYS[now.getDay()]}, ${now.toLocaleString("tr-TR")}`,
       `Öğrenci (${name}) hakkında bildiklerin:\n${facts}`,
       `Çalışılacaklar / notlar:\n${notes}`,
@@ -145,7 +222,7 @@
   let history = null;   // bu oturumdaki API mesajları
   const btype = b => (b && b.type) || null;
 
-  function historyFromLog(limit = 20) {
+  function historyFromLog(limit = 30) {
     const log = state.log;
     let start = 0;
     log.forEach((e, i) => { if (e.kind === "reset") start = i + 1; });
@@ -170,7 +247,7 @@
     }
   }
 
-  function reset() { history = []; set("axis_conv", randId()); addLog("reset", ""); }
+  function reset() { archiveCurrent(); history = []; set("axis_conv", randId()); set("axis_log", []); }
 
   // Önceki turlardaki görsel/PDF eklerini kısa bir notla değiştirir (istekler küçük kalsın).
   function stripOldMedia(h) {
@@ -224,7 +301,12 @@
     }
     return data;
   }
-  function saveSession(d) { set("axis_token", d.token); set("axis_me", d.me); if (d.me && d.me.name && !state.name) state.name = d.me.name; }
+  function saveSession(d) {
+    ownerCheck(d.me && d.me.email);
+    set("axis_token", d.token); set("axis_me", d.me);
+    if (d.me && d.me.name && !state.name) set("axis_name", String(d.me.name).slice(0, 40));
+    memPull(true).catch(() => {});
+  }
   async function register(f) { saveSession(await call("/api/register", f)); }
   async function login(email, password) { saveSession(await call("/api/login", { email, password })); }
   async function logout() {
@@ -233,22 +315,23 @@
   }
   async function refreshMe() {
     if (!state.token) return null;
-    try { const me = await call("/api/me", null, true); set("axis_me", me); return me; }
+    try { const me = await call("/api/me", null, true); set("axis_me", me); memPull().catch(() => {}); return me; }
     catch (e) { if (e.status === 401) { S.removeItem("axis_token"); S.removeItem("axis_me"); } throw e; }
   }
   const plans = () => call("/api/plans");
+  const feedback = (rating, q, a, why) => call("/api/feedback", { rating, q, a, why: why || "", course: state.course }, true);
   async function google(credential, terms) { saveSession(await call("/api/google", { credential, terms: !!terms })); }
   const payment = (sender, contract) => call("/api/payment", { sender, contract: !!contract }, true);
   async function deleteAccount(confirm) {
     await call("/api/account/delete", { confirm }, true);
-    ["axis_token", "axis_me", "axis_facts", "axis_notes", "axis_log", "axis_name", "axis_unl_conv"].forEach(k => S.removeItem(k));
+    ["axis_token", "axis_me", "axis_facts", "axis_notes", "axis_log", "axis_name", "axis_unl_conv", "axis_archive", "axis_level", "axis_mem_owner"].forEach(k => S.removeItem(k));
     history = [];
   }
   async function exportData() {
     const r = await fetch(API() + "/api/me/export", { headers: { "x-api-key": state.token } });
     if (!r.ok) throw new Error("Veriler indirilemedi.");
     const server = await r.json();
-    return Object.assign(server, { cihazdaki_veriler: { ad: state.name, notlar: state.facts, calisilacaklar: state.notes, sohbet: state.log } });
+    return Object.assign(server, { cihazdaki_veriler: { ad: state.name, seviye: state.level, notlar: state.facts, calisilacaklar: state.notes, sohbet: state.log, eski_sohbetler: state.archive } });
   }
 
   // ---------- Ana döngü ----------
@@ -282,7 +365,7 @@
         const web = webOk && me && me.web;
         const unl = state.unlimited;
         const ai = state.course === AI_MODE;
-        const body = { model: "axis", system, messages: history, tools: TOOLS.concat(ai ? [DRAW_TOOL] : [], web || unl ? [WEB_TOOL] : []), max_tokens: unl ? 8192 : ai ? 4096 : 2048 };
+        const body = { model: "axis", system, messages: history, tools: TOOLS.concat(ai ? [DRAW_TOOL] : [], web || unl ? [WEB_TOOL] : []), max_tokens: unl ? 16000 : 8192 };   // sunucu bunu planın sınırına indirir (1.0: 4096)
         const headers = { "content-type": "application/json", "x-api-key": state.token, "anthropic-version": "2023-06-01", "x-axis-conv": convId() };
         const r = await fetch((base || API()) + "/v1/messages", { method: "POST", headers, body: JSON.stringify(body) });
         let data = null;
@@ -328,5 +411,5 @@
     }
   }
 
-  root.AXIS = { COURSES, AI_MODE, state, send, reset, unlock, google, payment, deleteAccount, exportData, forgetExact, noteDone, deviceId, register, login, logout, refreshMe, plans, _systemPrompt: systemPrompt, _historyFromLog: historyFromLog, get busy() { return busy; } };
+  root.AXIS = { COURSES, AI_MODE, LEVELS, state, feedback, openArchived, deleteArchived, memPull, send, reset, unlock, google, payment, deleteAccount, exportData, forgetExact, noteDone, deviceId, register, login, logout, refreshMe, plans, _systemPrompt: systemPrompt, _historyFromLog: historyFromLog, get busy() { return busy; } };
 })(typeof window !== "undefined" ? window : globalThis);
